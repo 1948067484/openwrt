@@ -1,0 +1,75 @@
+name: GS3101 initramfs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ econet-optical-dec2-2026 ]
+    paths:
+      - '.github/workflows/gs3101-initramfs.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gs3101-initramfs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3-setuptools rsync swig \
+            unzip zlib1g-dev file wget subversion
+
+      - name: Point feeds at GitHub mirrors
+        run: |
+          sed -i -e 's#https://git.openwrt.org/feed/#https://github.com/openwrt/#g' \
+                 -e 's#https://git.openwrt.org/project/luci.git#https://github.com/openwrt/luci.git#g' \
+                 feeds.conf.default
+          cat feeds.conf.default
+
+      - name: Configure target
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_econet=y
+          CONFIG_TARGET_econet_en751221=y
+          CONFIG_TARGET_econet_en751221_DEVICE_chinamobile_gs3101=y
+          CONFIG_TARGET_MULTI_PROFILE=n
+          EOF
+          make defconfig
+          grep -E "CONFIG_TARGET_econet|chinamobile" .config
+
+      - name: Feeds install
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Download sources
+        run: make -j"$(nproc)" download
+
+      - name: Build
+        run: make -j"$(nproc)" V=s 2>&1 | tail -n 300
+
+      - name: Collect artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gs3101-initramfs-${{ github.run_number }}
+          path: |
+            bin/targets/econet/en751221/*initramfs*
+            bin/targets/econet/en751221/*.trx
+            bin/targets/econet/en751221/*.bin
+            bin/targets/econet/en751221/sha256sums
+            .config
+          retention-days: 30
